@@ -1,0 +1,117 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTask(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() <= 600 &&
+             data.category in ['WORK', 'PERSONAL', 'HEALTH', 'STUDY', 'ERRANDS'] &&
+             data.priority in ['HIGH', 'MEDIUM', 'LOW'] &&
+             data.status in ['TODO', 'IN_PROGRESS', 'DONE'] &&
+             data.subtasks is list && data.subtasks.size() <= 10 &&
+             (data.subtasks.size() == 0 || (data.subtasks[0] is string && data.subtasks[0].size() <= 140)) &&
+             (!('dueTimeLabel' in data) || (data.dueTimeLabel is string && data.dueTimeLabel.size() <= 60)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLexiconEntry(data) {
+      return data.term is string && data.term.size() >= 1 && data.term.size() <= 60 &&
+             data.pronunciation is string && data.pronunciation.size() >= 1 && data.pronunciation.size() <= 120 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPrefs(data) {
+      return (data.speechRate is int || data.speechRate is float) &&
+             data.speechRate >= 0.5 && data.speechRate <= 2.0 &&
+             (data.speechPitch is int || data.speechPitch is float) &&
+             data.speechPitch >= 0.6 && data.speechPitch <= 1.5 &&
+             data.highContrast is bool &&
+             data.largeTextScale is bool &&
+             data.autoReadNewTask is bool &&
+             data.fluentPauseMode is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /tasks/{taskId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(taskId);
+        allow create: if isOwner(userId) &&
+                         isValidId(taskId) &&
+                         incoming().keys().hasAll(['title', 'description', 'category', 'priority', 'status', 'subtasks', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'description', 'category', 'priority', 'status', 'dueTimeLabel', 'subtasks', 'createdAt', 'updatedAt']) &&
+                         isValidTask(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(taskId) &&
+                         isValidTask(incoming()) &&
+                         incoming().createdAt == existing().createdAt && (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['subtasks', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'priority', 'status', 'dueTimeLabel', 'subtasks', 'updatedAt'])
+                         );
+        allow delete: if isOwner(userId) && isValidId(taskId);
+      }
+
+      match /lexicon/{entryId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow create: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         incoming().keys().hasAll(['term', 'pronunciation', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['term', 'pronunciation', 'createdAt', 'updatedAt']) &&
+                         isValidLexiconEntry(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         isValidLexiconEntry(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['term', 'pronunciation', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      match /settings/{settingId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && settingId == 'preferences';
+        allow create: if isOwner(userId) &&
+                         settingId == 'preferences' &&
+                         incoming().keys().hasAll(['speechRate', 'speechPitch', 'highContrast', 'largeTextScale', 'autoReadNewTask', 'fluentPauseMode', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['speechRate', 'speechPitch', 'highContrast', 'largeTextScale', 'autoReadNewTask', 'fluentPauseMode', 'createdAt', 'updatedAt']) &&
+                         isValidPrefs(incoming());
+        allow update: if isOwner(userId) &&
+                         settingId == 'preferences' &&
+                         isValidPrefs(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['speechRate', 'speechPitch', 'highContrast', 'largeTextScale', 'autoReadNewTask', 'fluentPauseMode', 'updatedAt']);
+        allow delete: if isOwner(userId) && settingId == 'preferences';
+      }
+    }
+  }
+}

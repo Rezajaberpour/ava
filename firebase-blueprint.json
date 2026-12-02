@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "TaskItem": {
+      "title": "TaskItem",
+      "description": "A user-owned accessible task with category, priority, status, optional due time label, and bounded subtasks.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Task title (1 to 120 characters)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional detailed notes for the task (0 to 600 characters)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["WORK", "PERSONAL", "HEALTH", "STUDY", "ERRANDS"],
+          "description": "Task category key."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["HIGH", "MEDIUM", "LOW"],
+          "description": "Task priority level."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["TODO", "IN_PROGRESS", "DONE"],
+          "description": "Current workflow state of the task."
+        },
+        "dueTimeLabel": {
+          "type": "string",
+          "description": "Optional human-readable time or reminder label (up to 60 characters)."
+        },
+        "subtasks": {
+          "type": "array",
+          "description": "Bounded list of up to 10 encoded subtask entries ('0|text' or '1|text')."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp (clients must submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (clients must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "category",
+        "priority",
+        "status",
+        "subtasks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LexiconEntry": {
+      "title": "LexiconEntry",
+      "description": "Custom Persian pronunciation dictionary entry mapping acronyms or words to fluent phonetic text for TTS.",
+      "type": "object",
+      "properties": {
+        "term": {
+          "type": "string",
+          "description": "Original word or acronym to match (1 to 60 characters)."
+        },
+        "pronunciation": {
+          "type": "string",
+          "description": "Spoken Persian replacement text (1 to 120 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp (clients must submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (clients must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["term", "pronunciation", "createdAt", "updatedAt"]
+    },
+    "AccessibilityPrefs": {
+      "title": "AccessibilityPrefs",
+      "description": "User-specific Text-to-Speech and visual accessibility settings.",
+      "type": "object",
+      "properties": {
+        "speechRate": {
+          "type": "number",
+          "description": "TTS playback speed multiplier (0.5 to 2.0)."
+        },
+        "speechPitch": {
+          "type": "number",
+          "description": "TTS voice pitch multiplier (0.6 to 1.5)."
+        },
+        "highContrast": {
+          "type": "boolean",
+          "description": "Enables high-contrast palette for low-vision accessibility."
+        },
+        "largeTextScale": {
+          "type": "boolean",
+          "description": "Scales typography upward for improved readability."
+        },
+        "autoReadNewTask": {
+          "type": "boolean",
+          "description": "Automatically reads aloud confirmation when tasks are added or completed."
+        },
+        "fluentPauseMode": {
+          "type": "boolean",
+          "description": "Splits long Persian text into prosodic clauses with gentle pauses."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp (clients must submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (clients must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "speechRate",
+        "speechPitch",
+        "highContrast",
+        "largeTextScale",
+        "autoReadNewTask",
+        "fluentPauseMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": {
+        "$ref": "#/entities/TaskItem"
+      },
+      "description": "User-isolated tasks collection."
+    },
+    "/users/{userId}/lexicon/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/LexiconEntry"
+      },
+      "description": "User-isolated custom TTS pronunciation dictionary."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/AccessibilityPrefs"
+      },
+      "description": "User-isolated accessibility and TTS speech preferences (document id 'preferences')."
+    }
+  }
+}

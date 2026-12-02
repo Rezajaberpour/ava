@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:supportsSwitchingToNextInputMethod="true">
+    <subtype
+        android:icon="@mipmap/ic_launcher_round"
+        android:imeSubtypeLocale="fa_IR"
+        android:imeSubtypeMode="voice"
+        android:label="@string/ava_voice_ime_subtype_fa" />
+    <subtype
+        android:icon="@mipmap/ic_launcher_round"
+        android:imeSubtypeLocale="en_US"
+        android:imeSubtypeMode="voice"
+        android:label="@string/ava_voice_ime_subtype_en" />
+</input-method>

@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">آوا</string>
+    <string name="process_text_read_ava">خواندن با آوا</string>
+    <string name="ava_voice_ime_label">تایپ صوتی آوا (Utterfinch)</string>
+    <string name="ava_voice_ime_subtype_fa">فارسی + انگلیسی (آوا)</string>
+    <string name="ava_voice_ime_subtype_en">انگلیسی (آوا)</string>
+</resources>

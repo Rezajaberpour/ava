@@ -1,0 +1,6 @@
+{
+  "name": "آوا",
+  "description": "اپلیکیشن دسترس‌پذیر روخوانی متن فارسی و انگلیسی با کلید شناور روی صفحه اندروید برای کاربران کم‌توان",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
