@@ -150,4 +150,76 @@ class ExampleUnitTest {
         assertTrue(formatted.contains("00:00:01,000 --> 00:00:03,500"))
         assertTrue(formatted.contains("زیرنویس آزمایشی فارسی"))
     }
+
+    @Test
+    fun `tiny-ava audio guard rejects silent buffers and bos-eos tokens wrap when present`() {
+        val silent = ByteArray(4800) { 0 }
+        assertFalse(com.example.speech.TinyAvaOnnxEngine.hasAudibleAudio(silent))
+
+        val audible = ByteArray(4800)
+        for (i in 0 until 2400) {
+            val sample = if (i % 2 == 0) 4000 else -4000
+            audible[i * 2] = (sample and 0xFF).toByte()
+            audible[i * 2 + 1] = ((sample ushr 8) and 0xFF).toByte()
+        }
+        assertTrue(com.example.speech.TinyAvaOnnxEngine.hasAudibleAudio(audible))
+
+        val table = mapOf(
+            "<pad>" to 0, "<unk>" to 1, " " to 2, "<bos>" to 3, "<eos>" to 4,
+            "s" to 5, "a" to 6, "l" to 7, "ɒ" to 8, "m" to 9,
+        )
+        val encoded = PersianG2pTokenizer.encodePersianText("سلام", table)
+        assertEquals(3L, encoded.phonemeIds.first())
+        assertEquals(4L, encoded.phonemeIds.last())
+    }
+
+    @Test
+    fun `tiny-ava v2 PersianPhonemeMapper encodes ByT5 bytes, ezafe class 2, and 84-symbol IDs`() {
+        val byt5 = com.example.speech.PersianPhonemeMapper.byt5Encode("سلام")
+        assertEquals(1L, byt5.last())
+        val decoded = com.example.speech.PersianPhonemeMapper.byt5Decode(byt5.dropLast(1).map { it.toInt() })
+        assertEquals("سلام", decoded)
+
+        val words = com.example.speech.PersianPhonemeMapper.repr1ToWords("ketAb-e xub")
+        assertEquals(2, words.size)
+        assertTrue(words[0].any { it.second == 2 }) // ezafe stress class 2
+        assertTrue(words[1].any { it.second == 1 }) // primary stress class 1
+
+        val seq = com.example.speech.PersianPhonemeMapper.buildTokenSequence(listOf(false to words))!!
+        assertEquals(1L, seq.tokenIds.first()) // <bos> = 1
+        assertEquals(2L, seq.tokenIds.last()) // <eos> = 2
+        assertTrue(seq.tokenIds.contains(3L)) // <sp> = 3
+        assertEquals(seq.tokenIds.size, seq.stressIds.size)
+    }
+
+    @Test
+    fun `cilla-mini normalizer preserves ZWNJ, expands decimals, and splits English CamelCase`() {
+        val text = "قیمت ۳.۵ میلیون تومان و AndroidStudio است و من می‌روم."
+        val normalized = PersianTextNormalizer.normalizeForSpeech(text, emptyList())
+        assertTrue(normalized.contains("سه ممیز پنج دهم"))
+        assertTrue(normalized.contains("می\u200Cروم"))
+
+        val segs = PersianTextNormalizer.normalizeAndSegmentForSpeech(
+            rawText = "متن فارسی و AndroidStudio",
+            bilingualAutoDetect = true,
+            fluentPauseMode = true,
+        )
+        assertTrue(segs.any { it.isEnglish && it.text == "Android Studio" })
+        assertTrue(segs.any { !it.isEnglish && it.text.contains("متن فارسی") })
+
+        val phonetic = PersianG2pTokenizer.toPronounceableLatin("سلام آوا")
+        assertTrue(phonetic.isNotBlank())
+        assertTrue(phonetic.contains(" "))
+    }
+
+    @Test
+    fun `tiny-ava v2 EnglishPhonemizer handles built-in words and G2P fallback rules`() {
+        val phonemizer = com.example.speech.EnglishPhonemizer.fromMaps(
+            com.example.speech.PersianPhonemeMapper.SYMBOL_TO_ID,
+            emptyMap(),
+        )
+        val tokens = phonemizer.phonemize("Android Studio setting 24%")
+        assertTrue(tokens != null && tokens.tokenIds.size > 5)
+        assertEquals(tokens!!.tokenIds.size, tokens.stressIds.size)
+    }
 }

@@ -269,14 +269,16 @@ private fun AvaReaderWorkspace(
                         projectionData = data,
                         readImmediately = false,
                     )
-                    viewModel.emitMessage(
-                        "دکمه شناور آوا روی صفحه اندروید فعال شد.",
-                        speakIfAutoRead = true,
-                    )
-                } else {
+                    if (Settings.canDrawOverlays(context)) {
+                        viewModel.emitMessage(
+                            "دکمه شناور آوا در بالای صفحه فعال شد.",
+                            speakIfAutoRead = true,
+                        )
+                    }
+                } else if (Settings.canDrawOverlays(context)) {
                     FloatingAvaOverlayService.startOverlayOnly(context)
                     viewModel.emitMessage(
-                        "دکمه شناور فعال شد. هنگام لمس آن می‌توانید مجوز خواندن صفحه را تأیید کنید.",
+                        "دکمه شناور در بالای صفحه فعال شد.",
                         speakIfAutoRead = true,
                     )
                 }
@@ -284,22 +286,34 @@ private fun AvaReaderWorkspace(
         }
     }
 
+    fun startRequestedServiceDirectly(mode: PendingOverlayRequest) {
+        when (mode) {
+            PendingOverlayRequest.READER_BUBBLE -> FloatingAvaOverlayService.startOverlayOnly(context)
+            PendingOverlayRequest.LIVE_CAPTIONS -> FloatingAvaOverlayService.startLiveCaptionsOverlayOnly(context)
+            PendingOverlayRequest.SUBTITLE_PLAYBACK -> FloatingAvaOverlayService.startSubtitlePlayback(context)
+        }
+    }
+
     fun launchScreenCapture() {
+        if (FloatingAvaStateHolder.hasScreenCapture.value) {
+            startRequestedServiceDirectly(pendingOverlayMode)
+            return
+        }
         val projectionManager =
             context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
         if (projectionManager != null) {
-            screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
-        } else if (pendingOverlayMode == PendingOverlayRequest.LIVE_CAPTIONS) {
-            FloatingAvaOverlayService.startLiveCaptionsOverlayOnly(context)
+            screenCaptureLauncher.launch(
+                ScreenCapturePermissionActivity.createEntireScreenCaptureIntent(projectionManager)
+            )
         } else {
-            FloatingAvaOverlayService.startOverlayOnly(context)
+            startRequestedServiceDirectly(pendingOverlayMode)
         }
     }
 
     val captionMicLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
-        launchScreenCapture()
+        startRequestedServiceDirectly(pendingOverlayMode)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -313,7 +327,7 @@ private fun AvaReaderWorkspace(
         ) {
             captionMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
-            launchScreenCapture()
+            startRequestedServiceDirectly(pendingOverlayMode)
         }
     }
 
@@ -326,8 +340,6 @@ private fun AvaReaderWorkspace(
             ) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else if (mode == PendingOverlayRequest.SUBTITLE_PLAYBACK) {
-            FloatingAvaOverlayService.startSubtitlePlayback(context)
         } else if (mode == PendingOverlayRequest.LIVE_CAPTIONS &&
             ContextCompat.checkSelfPermission(
                 context,
@@ -336,7 +348,7 @@ private fun AvaReaderWorkspace(
         ) {
             captionMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
-            launchScreenCapture()
+            startRequestedServiceDirectly(mode)
         }
     }
 
@@ -434,6 +446,18 @@ private fun AvaReaderWorkspace(
         }
     }
 
+    LaunchedEffect(persianPackStatus.isInstalled, persianPackStatus.isDownloading) {
+        if (persianPackStatus.isInstalled && !persianPackStatus.isDownloading) {
+            speechEngine.refreshEngine()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (Settings.canDrawOverlays(context) && !FloatingAvaStateHolder.isRunning.value) {
+            FloatingAvaOverlayService.startOverlayOnly(context)
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
@@ -487,6 +511,12 @@ private fun AvaReaderWorkspace(
                                         compact = true,
                                     )
                                 }
+                            },
+                            actions = {
+                                FloatingAvaPlayerBar(
+                                    compact = true,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
                             },
                             colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                                 containerColor = MaterialTheme.colorScheme.background,
@@ -544,7 +574,7 @@ private fun AvaReaderWorkspace(
                                         isFloatingOverlayActive = isFloatingOverlayActive,
                                         onToggleFloatingOverlay = ::toggleFloatingScreenOverlay,
                                         onUpdatePrefs = viewModel::updatePreferences,
-                                        onDownloadPersianPack = viewModel::downloadPersianLanguagePack,
+                                        onDownloadPersianPack = { viewModel.downloadPersianLanguagePack(silentOnError = false) },
                                         onDeletePersianPack = viewModel::deletePersianLanguagePack,
                                         onRefreshMallahyariRepos = viewModel::refreshMallahyariPackRepos,
                                         onExportWav = { text ->
@@ -597,6 +627,10 @@ private fun AvaReaderWorkspace(
                                         isGeneratingSubtitles = isGeneratingSubtitles,
                                         subtitleProgressText = subtitleProgressText,
                                         onToggleLiveCaptions = ::toggleLiveCaptionsOverlay,
+                                        onRequestInternalAudioCapture = {
+                                            pendingOverlayMode = PendingOverlayRequest.LIVE_CAPTIONS
+                                            launchScreenCapture()
+                                        },
                                         onToggleSubtitlePlayback = ::toggleSubtitlePlaybackOverlay,
                                         onShiftSubtitleOffset = { deltaMs ->
                                             if (isSubtitlePlaybackRunning) {
@@ -640,18 +674,12 @@ private fun AvaReaderWorkspace(
                                         isFloatingOverlayActive = isFloatingOverlayActive,
                                         onToggleFloatingOverlay = ::toggleFloatingScreenOverlay,
                                         onUpdatePrefs = viewModel::updatePreferences,
-                                        onDownloadPersianPack = viewModel::downloadPersianLanguagePack,
+                                        onDownloadPersianPack = { viewModel.downloadPersianLanguagePack(silentOnError = false) },
                                         onDeletePersianPack = viewModel::deletePersianLanguagePack,
                                         onRefreshMallahyariRepos = viewModel::refreshMallahyariPackRepos,
                                     )
                                 }
                             }
-
-                            FloatingAvaPlayerBar(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(16.dp),
-                            )
                         }
                     }
                 }

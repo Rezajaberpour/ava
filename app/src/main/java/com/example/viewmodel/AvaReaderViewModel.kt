@@ -90,7 +90,11 @@ class AvaReaderViewModel(
     init {
         viewModelScope.launch {
             runCatching { repository.ensureStarterLexiconIfEmpty() }
-            refreshMallahyariPackRepos()
+            if (!persianPackRepository.isV2Ready()) {
+                downloadPersianLanguagePack(silentOnError = true)
+            } else {
+                refreshMallahyariPackRepos()
+            }
         }
     }
 
@@ -135,7 +139,7 @@ class AvaReaderViewModel(
         }
     }
 
-    fun downloadPersianLanguagePack() {
+    fun downloadPersianLanguagePack(silentOnError: Boolean = false) {
         if (_persianPackStatus.value.isDownloading) return
         packDownloadJob?.cancel()
         packDownloadJob = viewModelScope.launch {
@@ -144,7 +148,7 @@ class AvaReaderViewModel(
                     isDownloading = true,
                     progressFraction = 0.02f,
                     errorMessage = null,
-                    statusMessage = "در حال اتصال به github.com/mallahyari...",
+                    statusMessage = "در حال دریافت خودکار صدای فارسی و انگلیسی (tiny-ava v2 + persian-g2p)...",
                 )
             }
             val result = persianPackRepository.downloadPersianPack { read, total, stepLabel ->
@@ -164,8 +168,8 @@ class AvaReaderViewModel(
                     _persianPackStatus.value = updated
                     _events.tryEmit(
                         AvaEvent.Message(
-                            "بسته زبان فارسی از مخزن mallahyari با موفقیت دریافت شد.",
-                            speakIfAutoRead = true,
+                            "بسته کامل فارسی و انگلیسی (tiny-ava v2) آماده شد.",
+                            speakIfAutoRead = !silentOnError,
                         )
                     )
                 },
@@ -174,11 +178,17 @@ class AvaReaderViewModel(
                     _persianPackStatus.update {
                         it.copy(
                             isDownloading = false,
-                            errorMessage = msg,
-                            statusMessage = msg,
+                            errorMessage = if (silentOnError) null else msg,
+                            statusMessage = if (silentOnError) {
+                                "برای صدای طبیعی آفلاین فارسی دکمه دریافت بسته را بزنید."
+                            } else {
+                                msg
+                            },
                         )
                     }
-                    _events.tryEmit(AvaEvent.Error(msg))
+                    if (!silentOnError) {
+                        _events.tryEmit(AvaEvent.Error(msg))
+                    }
                 }
             )
         }

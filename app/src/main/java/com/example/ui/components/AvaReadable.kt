@@ -252,6 +252,7 @@ fun AvaReadableTextRow(
 @Composable
 fun FloatingAvaPlayerBar(
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val controller = LocalAvaController.current ?: return
     val speech = controller.speechState
@@ -274,6 +275,8 @@ fun FloatingAvaPlayerBar(
     }
 
     val label = if (speech.isSpeaking) "توقف خواندن آوا" else "خواندن کل صفحه با آوا"
+    val buttonSize = if (compact) 48.dp else 56.dp
+    val iconSize = if (compact) 22.dp else 26.dp
 
     Surface(
         onClick = {
@@ -302,7 +305,8 @@ fun FloatingAvaPlayerBar(
             null
         },
         modifier = modifier
-            .size(56.dp)
+            .minimumInteractiveComponentSize()
+            .size(buttonSize)
             .scale(pulseScale)
             .semantics { contentDescription = label }
             .testTag("ava_read_page_btn"),
@@ -311,7 +315,7 @@ fun FloatingAvaPlayerBar(
             Icon(
                 imageVector = if (speech.isSpeaking) Icons.Rounded.Stop else Icons.Rounded.RecordVoiceOver,
                 contentDescription = label,
-                modifier = Modifier.size(26.dp),
+                modifier = Modifier.size(iconSize),
             )
         }
     }

@@ -82,6 +82,7 @@ fun LiveCaptionsScreen(
     isGeneratingSubtitles: Boolean,
     subtitleProgressText: String?,
     onToggleLiveCaptions: (Boolean) -> Unit,
+    onRequestInternalAudioCapture: () -> Unit,
     onToggleSubtitlePlayback: (Boolean) -> Unit,
     onShiftSubtitleOffset: (Long) -> Unit,
     onPickSubtitleFile: () -> Unit,
@@ -189,8 +190,8 @@ fun LiveCaptionsScreen(
                                 label = { Text(if (hasMicPerm) "میکروفون: فعال" else "میکروفون: غیرفعال") },
                             )
                             AssistChip(
-                                onClick = { if (!hasScreenCapturePermission) onToggleLiveCaptions(true) },
-                                label = { Text(if (hasScreenCapturePermission) "صدای داخلی فیلم: متصل" else "صدای داخلی: با لمس فعال می‌شود") },
+                                onClick = { if (!hasScreenCapturePermission) onRequestInternalAudioCapture() },
+                                label = { Text(if (hasScreenCapturePermission) "صدای داخلی فیلم: متصل" else "اتصال صدای داخلی فیلم") },
                             )
                         }
 

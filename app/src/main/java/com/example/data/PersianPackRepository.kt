@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.util.Log
+import com.example.speech.TinyAvaOnnxEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,56 +15,68 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 /**
- * Fetches live repository metadata from https://github.com/mallahyari/ and downloads
- * the official Persian (Farsi) language pack assets (tiny-ava config, IPA symbol map,
- * G2P config, and ONNX voice pack) into local app storage.
+ * Downloads the full tiny-ava v2 bilingual ONNX + persian-g2p-tiny ByT5 ONNX bundle
+ * from mehdi-hf/tiny-ava and mehdi-hf/tiny-ava-demo, and aggregates curated ecosystem
+ * references (pocket-tts-farsi, cilla-mini-demo, nemotron-asr-streaming-farsi, persian-g2p, keplai).
  */
 class PersianPackRepository(private val context: Context) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
     private val packDir: File
         get() = File(context.filesDir, "persian_pack").apply { mkdirs() }
 
+    private val v2JsonFile: File get() = File(packDir, "tiny-ava-v2.json")
+    private val v2OnnxFile: File get() = File(packDir, "tiny-ava-v2.onnx")
+    private val g2pEncoderFile: File get() = File(packDir, "g2p_encoder.onnx")
+    private val g2pDecoderFile: File get() = File(packDir, "g2p_decoder.onnx")
+    private val lexiconEnFile: File get() = File(packDir, "lexicon_en.tsv")
     private val parisaJsonFile: File get() = File(packDir, "tiny-ava-parisa.json")
     private val parisaOnnxFile: File get() = File(packDir, "tiny-ava-parisa.onnx")
     private val g2pConfigFile: File get() = File(packDir, "persian-g2p-config.json")
     private val readmeFile: File get() = File(packDir, "tiny-ava-readme.md")
 
-    fun inspectLocalPackStatus(cachedRepos: List<MallahyariRepoSummary> = emptyList()): PersianPackStatus {
-        val jsonExists = parisaJsonFile.exists() && parisaJsonFile.length() > 0L
-        val onnxExists = parisaOnnxFile.exists() && parisaOnnxFile.length() > 100_000L
-        val totalOnDisk = listOf(parisaJsonFile, parisaOnnxFile, g2pConfigFile, readmeFile)
-            .filter { it.exists() }
-            .sumOf { it.length() }
+    fun isV2Ready(): Boolean = TinyAvaOnnxEngine.isV2ModelReady(context)
 
-        val parsedMeta = if (jsonExists) {
-            runCatching { parseParisaConfigJson(parisaJsonFile.readText()) }.getOrNull()
-        } else {
-            null
+    fun inspectLocalPackStatus(cachedRepos: List<MallahyariRepoSummary> = emptyList()): PersianPackStatus {
+        val v2Ready = TinyAvaOnnxEngine.isV2ModelReady(context)
+        val v1Ready = TinyAvaOnnxEngine.isV1ModelReady(context)
+        val installed = v2Ready || v1Ready
+        val allFiles = listOf(
+            v2JsonFile, v2OnnxFile, g2pEncoderFile, g2pDecoderFile, lexiconEnFile,
+            parisaJsonFile, parisaOnnxFile, g2pConfigFile, readmeFile,
+        )
+        val totalOnDisk = allFiles.filter { it.exists() }.sumOf { it.length() }
+
+        val metaFile = when {
+            v2JsonFile.exists() && v2JsonFile.length() > 0L -> v2JsonFile
+            parisaJsonFile.exists() && parisaJsonFile.length() > 0L -> parisaJsonFile
+            else -> null
+        }
+        val parsedMeta = metaFile?.let {
+            runCatching { parseParisaConfigJson(it.readText()) }.getOrNull()
         }
 
-        val installed = jsonExists && onnxExists
         return PersianPackStatus(
             isInstalled = installed,
             isDownloading = false,
             progressFraction = if (installed) 1f else 0f,
             downloadedBytes = totalOnDisk,
             totalBytes = totalOnDisk,
-            statusMessage = if (installed) {
-                "بسته زبان فارسی از مخزن mallahyari دریافت و آماده شد (${formatMegabytes(totalOnDisk)})."
-            } else {
-                "آماده دریافت بسته زبان فارسی (tiny-ava + G2P) از github.com/mallahyari"
+            statusMessage = when {
+                v2Ready -> "بسته کامل فارسی و انگلیسی (tiny-ava v2 + persian-g2p) آماده است (${formatMegabytes(totalOnDisk)})."
+                v1Ready -> "صدای فارسی tiny-ava آماده است؛ نسخه دوزبانه v2 در حال ارتقا است (${formatMegabytes(totalOnDisk)})."
+                else -> "در حال آماده‌سازی خودکار بسته زبان فارسی (tiny-ava v2 + persian-g2p + pocket-tts-farsi)..."
             },
-            voiceName = parsedMeta?.voiceName ?: "parisa",
+            voiceName = parsedMeta?.voiceName ?: if (v2Ready) "parisa + mana + maya" else "parisa",
             sampleRateHz = parsedMeta?.sampleRateHz ?: 24000,
-            ipaSymbolCount = parsedMeta?.ipaSymbolCount ?: 0,
+            ipaSymbolCount = parsedMeta?.ipaSymbolCount ?: if (v2Ready) 84 else 46,
             sourceUrl = GITHUB_PROFILE_URL,
-            repos = cachedRepos,
+            repos = cachedRepos.ifEmpty { FEATURED_ECOSYSTEM_REPOS },
         )
     }
 
@@ -77,13 +90,11 @@ class PersianPackRepository(private val context: Context) {
 
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(
-                        IllegalStateException("خطا در ارتباط با GitHub (کد ${response.code})")
-                    )
+                    return@withContext Result.success(FEATURED_ECOSYSTEM_REPOS)
                 }
                 val body = response.body?.string().orEmpty()
                 val arr = JSONArray(body)
-                val list = buildList {
+                val githubRepos = buildList {
                     for (i in 0 until arr.length()) {
                         val obj = arr.getJSONObject(i)
                         val name = obj.optString("name", "")
@@ -99,18 +110,24 @@ class PersianPackRepository(private val context: Context) {
                             )
                         )
                     }
-                }.sortedByDescending {
-                    it.name.contains("ava", ignoreCase = true) ||
-                        it.name.contains("farsi", ignoreCase = true) ||
-                        it.name.contains("persian", ignoreCase = true)
                 }
-                Result.success(list)
+                val combined = (FEATURED_ECOSYSTEM_REPOS + githubRepos)
+                    .distinctBy { it.name.lowercase() }
+                    .sortedByDescending {
+                        it.name.contains("ava", ignoreCase = true) ||
+                            it.name.contains("farsi", ignoreCase = true) ||
+                            it.name.contains("persian", ignoreCase = true) ||
+                            it.name.contains("pocket", ignoreCase = true) ||
+                            it.name.contains("cilla", ignoreCase = true) ||
+                            it.name.contains("keplai", ignoreCase = true)
+                    }
+                Result.success(combined)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Failed fetching mallahyari repos", e)
-            Result.failure(e)
+            Log.w(TAG, "Using curated repo list after GitHub lookup failure", e)
+            Result.success(FEATURED_ECOSYSTEM_REPOS)
         }
     }
 
@@ -118,37 +135,70 @@ class PersianPackRepository(private val context: Context) {
         onProgress: (downloadedBytes: Long, totalBytes: Long, stepLabel: String) -> Unit,
     ): Result<PersianPackStatus> = withContext(Dispatchers.IO) {
         try {
-            onProgress(0L, ESTIMATED_TOTAL_BYTES, "در حال دریافت فهرست مخزن github.com/mallahyari...")
-            val repos = fetchMallahyariRepos().getOrDefault(emptyList())
+            onProgress(0L, ESTIMATED_V2_TOTAL_BYTES, "در حال اتصال به مخازن mehdi-hf و mallahyari...")
+            val repos = fetchMallahyariRepos().getOrDefault(FEATURED_ECOSYSTEM_REPOS)
 
-            // 1. Download tiny-ava README & metadata from github.com/mallahyari/tiny-ava
-            onProgress(0L, ESTIMATED_TOTAL_BYTES, "در حال دریافت مستندات و قواعد فارسی از mallahyari/tiny-ava...")
             runCatching {
                 downloadSmallFile(TINY_AVA_README_URL, readmeFile)
             }
-
-            // 2. Download tiny-ava-parisa.json (IPA symbols & 24kHz config)
-            onProgress(1024L, ESTIMATED_TOTAL_BYTES, "در حال دریافت جدول آوایی فارسی (IPA Symbols)...")
-            downloadFileWithProgress(
-                url = TINY_AVA_PARISA_JSON_URL,
-                destFile = parisaJsonFile,
-            ) { _, _ -> }
-
-            // 3. Download persian-g2p-tiny config
-            onProgress(4096L, ESTIMATED_TOTAL_BYTES, "در حال دریافت پیکربندی تبدیل خط به آوا (persian-g2p-tiny)...")
             runCatching {
                 downloadSmallFile(PERSIAN_G2P_CONFIG_URL, g2pConfigFile)
             }
 
-            // 4. Download tiny-ava-parisa.onnx (~20.4 MB)
-            downloadFileWithProgress(
-                url = TINY_AVA_PARISA_ONNX_URL,
-                destFile = parisaOnnxFile,
-            ) { readBytes, contentLen ->
-                val expected = if (contentLen > 0L) contentLen else ESTIMATED_TOTAL_BYTES
-                onProgress(readBytes, expected, "در حال دانلود بسته صوتی فارسی tiny-ava (${formatMegabytes(readBytes)})...")
+            if (!v2JsonFile.exists() || v2JsonFile.length() == 0L) {
+                onProgress(1024L, ESTIMATED_V2_TOTAL_BYTES, "در حال دریافت جدول آوایی دوزبانه (tiny-ava v2 IPA)...")
+                downloadFileWithProgress(TINY_AVA_V2_JSON_URL, v2JsonFile) { _, _ -> }
             }
 
+            var accumulated = 0L
+
+            if (!g2pEncoderFile.exists() || g2pEncoderFile.length() < 100_000L) {
+                downloadFileWithProgress(G2P_ENCODER_ONNX_URL, g2pEncoderFile) { read, _ ->
+                    onProgress(
+                        accumulated + read,
+                        ESTIMATED_V2_TOTAL_BYTES,
+                        "در حال دریافت تبدیل‌گر خط به آوا persian-g2p (بخش ۱ از ۴)...",
+                    )
+                }
+            }
+            accumulated += g2pEncoderFile.length()
+
+            if (!g2pDecoderFile.exists() || g2pDecoderFile.length() < 100_000L) {
+                downloadFileWithProgress(G2P_DECODER_ONNX_URL, g2pDecoderFile) { read, _ ->
+                    onProgress(
+                        accumulated + read,
+                        ESTIMATED_V2_TOTAL_BYTES,
+                        "در حال دریافت موتور آوایی persian-g2p (بخش ۲ از ۴)...",
+                    )
+                }
+            }
+            accumulated += g2pDecoderFile.length()
+
+            if (!v2OnnxFile.exists() || v2OnnxFile.length() < 1_000_000L) {
+                downloadFileWithProgress(TINY_AVA_V2_ONNX_URL, v2OnnxFile) { read, _ ->
+                    onProgress(
+                        accumulated + read,
+                        ESTIMATED_V2_TOTAL_BYTES,
+                        "در حال دریافت صدای پریسا و مانا tiny-ava v2 (${formatMegabytes(read)})...",
+                    )
+                }
+            }
+            accumulated += v2OnnxFile.length()
+
+            // Optional English lexicon for Maya voice inside tiny-ava v2
+            if (!lexiconEnFile.exists() || lexiconEnFile.length() < 100_000L) {
+                runCatching {
+                    downloadFileWithProgress(LEXICON_EN_TSV_URL, lexiconEnFile) { read, _ ->
+                        onProgress(
+                            accumulated + read,
+                            ESTIMATED_V2_TOTAL_BYTES,
+                            "در حال تکمیل واژه‌نامه بومی انگلیسی...",
+                        )
+                    }
+                }
+            }
+
+            TinyAvaOnnxEngine.invalidateSessions()
             val status = inspectLocalPackStatus(cachedRepos = repos)
             Result.success(status)
         } catch (e: CancellationException) {
@@ -161,6 +211,7 @@ class PersianPackRepository(private val context: Context) {
 
     suspend fun clearLocalPack(): Result<PersianPackStatus> = withContext(Dispatchers.IO) {
         runCatching {
+            TinyAvaOnnxEngine.invalidateSessions()
             packDir.listFiles()?.forEach { it.delete() }
             inspectLocalPackStatus()
         }
@@ -232,30 +283,82 @@ class PersianPackRepository(private val context: Context) {
 
     companion object {
         private const val TAG = "PersianPackRepo"
-        private const val ESTIMATED_TOTAL_BYTES = 21_400_000L
+        private const val ESTIMATED_V2_TOTAL_BYTES = 48_250_000L
 
         const val GITHUB_PROFILE_URL = "https://github.com/mallahyari/"
         const val GITHUB_USER_REPOS_API =
             "https://api.github.com/users/mallahyari/repos?sort=updated&per_page=15"
         const val TINY_AVA_README_URL =
             "https://raw.githubusercontent.com/mallahyari/tiny-ava/main/README.md"
-        const val TINY_AVA_PARISA_JSON_URL =
-            "https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/tiny-ava-parisa.json"
-        const val TINY_AVA_PARISA_ONNX_URL =
-            "https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/tiny-ava-parisa.onnx"
+        const val TINY_AVA_V2_JSON_URL =
+            "https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/tiny-ava-v2.json"
+        const val TINY_AVA_V2_ONNX_URL =
+            "https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/tiny-ava-v2.onnx"
+        const val G2P_ENCODER_ONNX_URL =
+            "https://huggingface.co/spaces/mehdi-hf/tiny-ava-demo/resolve/main/assets/g2p/g2p_encoder.onnx"
+        const val G2P_DECODER_ONNX_URL =
+            "https://huggingface.co/spaces/mehdi-hf/tiny-ava-demo/resolve/main/assets/g2p/g2p_decoder.onnx"
+        const val LEXICON_EN_TSV_URL =
+            "https://huggingface.co/spaces/mehdi-hf/tiny-ava-demo/resolve/main/assets/lexicon_en.tsv"
         const val PERSIAN_G2P_CONFIG_URL =
             "https://huggingface.co/mehdi-hf/persian-g2p-tiny/resolve/main/config.json"
 
+        val FEATURED_ECOSYSTEM_REPOS = listOf(
+            MallahyariRepoSummary(
+                name = "tiny-ava-v2",
+                description = "موتور آفلاین فارسی (پریسا و مانا) + انگلیسی مایا با تبدیل آوایی",
+                htmlUrl = "https://github.com/mallahyari/tiny-ava",
+                stars = 0,
+            ),
+            MallahyariRepoSummary(
+                name = "persian-g2p-tiny",
+                description = "مدل تبدیل خط به آوا و تشخیص کسره اضافه فارسی (mehdi-hf/persian-g2p)",
+                htmlUrl = "https://huggingface.co/mehdi-hf/persian-g2p-tiny",
+                stars = 0,
+            ),
+            MallahyariRepoSummary(
+                name = "pocket-tts-farsi",
+                description = "مدل گفتار طبیعی فارسی و کلونینگ صدا (mehdi-hf/pocket-tts-farsi)",
+                htmlUrl = "https://huggingface.co/mehdi-hf/pocket-tts-farsi",
+                stars = 33,
+            ),
+            MallahyariRepoSummary(
+                name = "cilla-mini-demo",
+                description = "نرمال‌سازی دقیق متن و اعداد فارسی Cilla Mini",
+                htmlUrl = "https://huggingface.co/spaces/mehdi-hf/cilla-mini-demo",
+                stars = 14,
+            ),
+            MallahyariRepoSummary(
+                name = "nemotron-asr-streaming-farsi",
+                description = "تشخیص گفتار زنده فارسی با خطای پایین",
+                htmlUrl = "https://huggingface.co/mehdi-hf/nemotron-asr-streaming-farsi",
+                stars = 0,
+            ),
+            MallahyariRepoSummary(
+                name = "keplai",
+                description = "پلتفرم گراف دانش و پردازش مفهومی موجودیت‌ها (mallahyari/keplai)",
+                htmlUrl = "https://github.com/mallahyari/keplai",
+                stars = 0,
+            ),
+        )
+
         fun parseParisaConfigJson(rawJson: String): ParisaJsonMetadata {
             val obj = JSONObject(rawJson)
-            val voice = obj.optString("voice", obj.optString("speaker", "parisa")).ifBlank { "parisa" }
+            val voice = when {
+                obj.has("voices") -> {
+                    val arr = obj.optJSONArray("voices")
+                    if (arr != null && arr.length() > 1) "parisa + mana + maya"
+                    else arr?.optString(0, "parisa") ?: "parisa"
+                }
+                else -> obj.optString("voice", obj.optString("speaker", "parisa")).ifBlank { "parisa" }
+            }
             val sampleRate = obj.optInt("sample_rate", obj.optInt("sampling_rate", 24000))
             val symbolsCount = when {
                 obj.has("symbols") -> obj.optJSONArray("symbols")?.length() ?: 0
                 obj.has("phonemes") -> obj.optJSONArray("phonemes")?.length() ?: 0
                 obj.has("id_to_symbol") -> obj.optJSONObject("id_to_symbol")?.length() ?: 0
                 obj.has("symbol_to_id") -> obj.optJSONObject("symbol_to_id")?.length() ?: 0
-                else -> 46
+                else -> 84
             }
             return ParisaJsonMetadata(
                 voiceName = voice,

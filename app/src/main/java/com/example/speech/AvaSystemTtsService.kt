@@ -146,14 +146,17 @@ class AvaSystemTtsService : TextToSpeechService() {
             for ((index, seg) in segments.withIndex()) {
                 if (stopped.get()) break
 
-                if (!seg.isEnglish && hasOnnxModel) {
+                val shouldUseOnnx = hasOnnxModel && (!seg.isEnglish || TinyAvaOnnxEngine.isV2ModelReady(applicationContext))
+                if (shouldUseOnnx) {
                     val onnxPcm = TinyAvaOnnxEngine.synthesizePcm16(
                         context = applicationContext,
                         persianText = seg.text,
                         speechRate = rate,
+                        speechPitch = pitch,
                         persona = persona,
+                        isEnglish = seg.isEnglish,
                     )
-                    if (onnxPcm != null && onnxPcm.isNotEmpty() && !stopped.get()) {
+                    if (onnxPcm != null && TinyAvaOnnxEngine.hasAudibleAudio(onnxPcm) && !stopped.get()) {
                         if (!callbackStarted) {
                             callback.start(TinyAvaOnnxEngine.SAMPLE_RATE_HZ, AudioFormat.ENCODING_PCM_16BIT, 1)
                             callbackStarted = true
@@ -256,8 +259,15 @@ class AvaSystemTtsService : TextToSpeechService() {
     ): Voice? {
         val targetLang = if (isEnglish) "en" else "fa"
         val matching = runCatching { engine.voices }.getOrNull().orEmpty()
-            .filter { it.locale?.language?.equals(targetLang, ignoreCase = true) == true }
-            .sortedWith(compareByDescending<Voice> { it.quality }.thenBy { it.name })
+            .filter {
+                it.locale?.language?.equals(targetLang, ignoreCase = true) == true &&
+                    it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+            }
+            .sortedWith(
+                compareByDescending<Voice> { !it.isNetworkConnectionRequired }
+                    .thenByDescending { it.quality }
+                    .thenBy { it.name }
+            )
         if (matching.isEmpty()) return null
         return when (persona) {
             AvaVoicePersona.PARISA -> matching.first()

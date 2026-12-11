@@ -296,8 +296,12 @@ class FloatingAvaOverlayService : Service() {
                 if (resultCode == Activity.RESULT_OK && projectionData != null) {
                     ensureForeground(withMediaProjectionType = true)
                     initMediaProjection(resultCode, projectionData)
-                    FloatingAvaStateHolder.setRunning(true)
-                    ensureFloatingBubbleAttached()
+                    if (Settings.canDrawOverlays(this)) {
+                        FloatingAvaStateHolder.setRunning(true)
+                        ensureFloatingBubbleAttached(showToastIfMissing = false)
+                    } else {
+                        FloatingAvaStateHolder.setRunning(false)
+                    }
                     if (readImmediately) {
                         serviceScope.launch {
                             delay(420L)
@@ -306,8 +310,12 @@ class FloatingAvaOverlayService : Service() {
                     }
                 } else {
                     ensureForeground(withMediaProjectionType = false)
-                    FloatingAvaStateHolder.setRunning(true)
-                    ensureFloatingBubbleAttached()
+                    if (Settings.canDrawOverlays(this)) {
+                        FloatingAvaStateHolder.setRunning(true)
+                        ensureFloatingBubbleAttached(showToastIfMissing = true)
+                    } else {
+                        FloatingAvaStateHolder.setRunning(false)
+                    }
                 }
                 return START_STICKY
             }
@@ -414,17 +422,26 @@ class FloatingAvaOverlayService : Service() {
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun ensureFloatingBubbleAttached() {
+    private fun ensureFloatingBubbleAttached(showToastIfMissing: Boolean = true) {
         if (floatingButton != null) return
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "لطفاً مجوز نمایش روی سایر برنامه‌ها را فعال کنید.", Toast.LENGTH_SHORT).show()
+            if (showToastIfMissing) {
+                Toast.makeText(this, "لطفاً مجوز نمایش روی سایر برنامه‌ها را فعال کنید.", Toast.LENGTH_SHORT).show()
+            }
             FloatingAvaStateHolder.setRunning(false)
             return
         }
 
         val density = resources.displayMetrics.density
-        val sizePx = (56f * density).roundToInt()
-        val padPx = (14f * density).roundToInt()
+        val sizePx = (52f * density).roundToInt()
+        val padPx = (13f * density).roundToInt()
+
+        val statusBarResId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val statusBarHeightPx = if (statusBarResId > 0) {
+            resources.getDimensionPixelSize(statusBarResId)
+        } else {
+            (28f * density).roundToInt()
+        }
 
         val button = ImageView(this).apply {
             setImageResource(R.drawable.ic_ava_speak_overlay)
@@ -442,9 +459,9 @@ class FloatingAvaOverlayService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = (16f * density).roundToInt()
-            y = (220f * density).roundToInt()
+            gravity = Gravity.TOP or Gravity.END
+            x = (14f * density).roundToInt()
+            y = statusBarHeightPx + (8f * density).roundToInt()
         }
 
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop

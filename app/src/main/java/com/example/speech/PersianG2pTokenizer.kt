@@ -3,9 +3,8 @@ package com.example.speech
 import org.json.JSONObject
 
 /**
- * Persian Grapheme-to-Phoneme (G2P) and IPA + 3-class stress/ezafe encoder
- * aligned with mallahyari/tiny-ava (46 IPA symbol vocabulary + stress/ezafe channel).
- * Supports plain Persian script as well as explicit diacritics (ـَ ـِ ـُ ـّ) and ZWNJ.
+ * Persian Grapheme-to-Phoneme (G2P) and IPA + 3-class stress/ezafe encoder.
+ * Also generates pronounceable Latin phonetic syllables when neither ONNX nor device fa-IR TTS is ready.
  */
 object PersianG2pTokenizer {
 
@@ -15,14 +14,14 @@ object PersianG2pTokenizer {
         val ipaString: String,
     )
 
-    // Built-in 46-symbol Persian IPA table fallback matching tiny-ava / tiny-voca conventions
+    // Exact 46-symbol Persian IPA table matching tiny-ava-parisa.json (v1)
     private val defaultSymbols: List<String> = listOf(
-        "<pad>", "<unk>", " ", ".", ",", "?", "!", "-",
-        "a", "e", "o", "i", "u", "ɒ", "ɑ",
-        "b", "p", "t", "d", "k", "ɡ", "g", "q", "ɢ", "ʔ",
-        "f", "v", "s", "z", "ʃ", "ʒ", "x", "ɣ", "h",
+        "<pad>", "<bos>", "<eos>", "<sp>", "<unk>",
+        "،", ".", "؟", "!", "؛", ":", "«", "»", "(", ")", "—", "…",
+        "p", "b", "t", "d", "k", "ɡ", "q", "ʔ",
+        "f", "v", "s", "z", "ʃ", "ʒ", "x", "h",
         "tʃ", "dʒ", "m", "n", "l", "r", "j",
-        "ˈ", "ˌ", "ː", "،", "؟",
+        "a", "e", "o", "i", "u", "ɑ",
     )
 
     fun loadSymbolTable(parisaJsonRaw: String?): Map<String, Int> {
@@ -62,6 +61,14 @@ object PersianG2pTokenizer {
                         map[arr.getString(i)] = i
                     }
                 }
+                obj.has("vocab") -> {
+                    val symObj = obj.getJSONObject("vocab")
+                    val keys = symObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        map[k] = symObj.getInt(k)
+                    }
+                }
             }
             if (map.isEmpty()) {
                 defaultSymbols.withIndex().associate { (idx, sym) -> sym to idx }
@@ -84,20 +91,28 @@ object PersianG2pTokenizer {
         val stressIds = mutableListOf<Long>()
         val ipaPreview = StringBuilder()
 
-        val spaceId = (symbolTable[" "] ?: symbolTable["<space>"] ?: 2).toLong()
+        // CRITICAL: tiny-ava-parisa.json & tiny-ava-v2.json store space at "<sp>" (id 3), while id 2 is "<eos>"
+        val spaceId = (symbolTable["<sp>"] ?: symbolTable[" "] ?: symbolTable["<space>"] ?: 3).toLong()
         val padId = (symbolTable["<pad>"] ?: 0).toLong()
         val unkId = (symbolTable["<unk>"] ?: padId.toInt()).toLong()
+        val bosId = (symbolTable["<bos>"] ?: symbolTable["bos"] ?: symbolTable["^"])?.toLong()
+        val eosId = (symbolTable["<eos>"] ?: symbolTable["eos"] ?: symbolTable["$"])?.toLong()
+
+        if (bosId != null) {
+            tokenIds.add(bosId)
+            stressIds.add(0L)
+        }
 
         words.forEachIndexed { wordIndex, word ->
             val wordPhonemes = wordToIpaTokens(word)
-            val isEzafeWord = word.endsWith("\u0650") // trailing kasra (ـِ) indicates ezafe
+            val isEzafeWord = word.endsWith("\u0650")
             val lastVowelIdx = wordPhonemes.indexOfLast { it in VOWEL_IPA_SET }
 
             wordPhonemes.forEachIndexed { idx, ipa ->
                 val resolvedId = resolveSymbolId(ipa, symbolTable, unkId)
                 val stressClass = when {
-                    isEzafeWord && idx == wordPhonemes.lastIndex -> 2L // Ezafe channel
-                    idx == lastVowelIdx -> 1L // Primary Persian word-final stress
+                    isEzafeWord && idx == wordPhonemes.lastIndex -> 2L
+                    idx == lastVowelIdx -> 1L
                     else -> 0L
                 }
                 tokenIds.add(resolvedId)
@@ -112,6 +127,11 @@ object PersianG2pTokenizer {
             }
         }
 
+        if (eosId != null) {
+            tokenIds.add(eosId)
+            stressIds.add(0L)
+        }
+
         if (tokenIds.isEmpty()) {
             tokenIds.add(padId)
             stressIds.add(0L)
@@ -124,14 +144,49 @@ object PersianG2pTokenizer {
         )
     }
 
+    /**
+     * Converts Persian text into pronounceable Latin phonetic syllables ONLY as an emergency
+     * last-resort fallback when neither tiny-ava ONNX nor a device fa-IR TTS voice exists.
+     */
+    fun toPronounceableLatin(rawText: String): String {
+        val cleaned = normalizePersianGraphemes(rawText)
+        val words = cleaned.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return ""
+        return words.joinToString(" ") { word ->
+            val ipaList = wordToIpaTokens(word)
+            ipaList.joinToString("") { ipa ->
+                when (ipa) {
+                    "ɒ", "ɑ" -> "aa"
+                    "a" -> "a"
+                    "e" -> "eh"
+                    "o" -> "o"
+                    "i" -> "ee"
+                    "u" -> "oo"
+                    "ʃ" -> "sh"
+                    "ʒ" -> "zh"
+                    "tʃ" -> "ch"
+                    "dʒ" -> "j"
+                    "x" -> "kh"
+                    "ɢ", "q" -> "gh"
+                    "ɡ", "g" -> "g"
+                    "ʔ" -> ""
+                    "j" -> "y"
+                    "،", "," -> ","
+                    "؟", "?" -> "?"
+                    else -> ipa
+                }
+            }
+        }.replace(Regex("\\s+"), " ").trim()
+    }
+
     fun normalizePersianGraphemes(text: String): String {
         return text
-            .replace('\u064A', '\u06CC') // Arabic Yeh -> Persian Yeh
-            .replace('\u0643', '\u06A9') // Arabic Kaf -> Persian Kaf
-            .replace('\u0629', '\u0647') // Teh Marbuta -> Heh
-            .replace('\u0623', '\u0627') // Alef Hamza Above -> Alef
-            .replace('\u0625', '\u0627') // Alef Hamza Below -> Alef
-            .replace('\u200C', ' ')      // ZWNJ acts as soft syllable boundary
+            .replace('\u064A', '\u06CC')
+            .replace('\u0643', '\u06A9')
+            .replace('\u0629', '\u0647')
+            .replace('\u0623', '\u0627')
+            .replace('\u0625', '\u0627')
+            .replace('\u200C', ' ')
             .trim()
     }
 
@@ -141,13 +196,16 @@ object PersianG2pTokenizer {
         fallbackId: Long,
     ): Long {
         symbolTable[ipa]?.let { return it.toLong() }
-        // Graceful IPA variant normalization (e.g. ɒ vs ɑ, ɡ vs g)
         val alt = when (ipa) {
             "ɒ" -> "ɑ"
             "ɑ" -> "ɒ"
             "ɡ" -> "g"
             "g" -> "ɡ"
+            "q" -> "ɢ"
+            "ɢ" -> "q"
+            "," -> "،"
             "،" -> ","
+            "?" -> "؟"
             "؟" -> "?"
             else -> null
         }
@@ -164,22 +222,19 @@ object PersianG2pTokenizer {
             val ch = word[i]
             val next = word.getOrNull(i + 1)
 
-            // Handle shadda (gemination): double previous consonant
             if (ch == '\u0651' && tokens.isNotEmpty()) {
                 tokens.add(tokens.last())
                 i++
                 continue
             }
 
-            // Explicit Persian vowel diacritics
             when (ch) {
-                '\u064E' -> { tokens.add("a"); i++; continue } // Fatha ـَ
-                '\u0650' -> { tokens.add("e"); i++; continue } // Kasra ـِ (also ezafe)
-                '\u064F' -> { tokens.add("o"); i++; continue } // Damma ـُ
-                '\u064B' -> { tokens.add("a"); tokens.add("n"); i++; continue } // Tanvin ـً
+                '\u064E' -> { tokens.add("a"); i++; continue }
+                '\u0650' -> { tokens.add("e"); i++; continue }
+                '\u064F' -> { tokens.add("o"); i++; continue }
+                '\u064B' -> { tokens.add("a"); tokens.add("n"); i++; continue }
             }
 
-            // Diphthongs & special digraphs
             if (ch == 'خ' && next == 'و') {
                 tokens.add("x")
                 tokens.add("o")
@@ -188,8 +243,8 @@ object PersianG2pTokenizer {
             }
 
             val consonantOrVowel = when (ch) {
-                'آ' -> "ɒ"
-                'ا' -> if (i == 0) "a" else "ɒ"
+                'آ' -> "ɑ"
+                'ا' -> if (i == 0) "a" else "ɑ"
                 'ب' -> "b"
                 'پ' -> "p"
                 'ت', 'ط' -> "t"
@@ -204,7 +259,7 @@ object PersianG2pTokenizer {
                 'ژ' -> "ʒ"
                 'ش' -> "ʃ"
                 'ع', 'ء', 'ئ', 'أ', 'ؤ' -> "ʔ"
-                'غ', 'ق' -> "ɢ"
+                'غ', 'ق' -> "q"
                 'ف' -> "f"
                 'ک' -> "k"
                 'گ' -> "ɡ"
@@ -221,7 +276,6 @@ object PersianG2pTokenizer {
 
             if (consonantOrVowel != null) {
                 tokens.add(consonantOrVowel)
-                // Insert implicit epenthetic vowel between consonant clusters when no explicit diacritic
                 val isVowelOut = consonantOrVowel in VOWEL_IPA_SET
                 val hasExplicitVowelNext = next in DIACRITIC_SET || next in VOWEL_LETTER_SET
                 if (!isVowelOut && next != null && !hasExplicitVowelNext && i < word.lastIndex - 1 &&
